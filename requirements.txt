@@ -1,0 +1,6 @@
+torch==2.14.0+cpu
+torchvision==0.29.0+cpu
+pybind11==2.9.1
+numpy==2.2.6
+Pillow==12.3.0
+psutil==7.2.2

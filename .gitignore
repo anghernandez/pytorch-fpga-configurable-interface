@@ -1,0 +1,60 @@
+# Python environments
+venv/
+.venv/
+venv_torch_cpu/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Compiled libraries
+*.so
+*.so.*
+*.o
+*.a
+
+# Generated executables
+test_chain
+test_chain_wrappers
+test_pipeline_kernels
+test_pipeline_relu_tanh
+test_runtime
+
+# FPGA generated files
+*.xo
+*.xclbin
+*.bit
+*.bit.bin
+*.dtbo
+*.dcp
+
+# Vitis and Vivado generated directories
+build/
+build.hw/
+tmp.hw/
+package.hw/
+.Xil/
+.ipcache/
+
+/hardware/platform/
+/fpga_accelerators/
+
+# Experimental resources
+/weights/
+/data/
+/test_images/
+
+# Experimental results
+/results/
+/logs/
+
+# Temporary files
+*.log
+*.jou
+*.tmp
+*.bak*
+
+# Editors and operating system
+.vscode/
+.idea/
+.DS_Store
