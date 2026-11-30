@@ -1,10 +1,10 @@
 import torch
 from torch import nn
 
-from python_wrappers.Conv2d import FpgaConv2D
-from python_wrappers.AvgPool2d import FpgaAvgPool2D
-from python_wrappers.Linear import FpgaLinear
-from python_wrappers.Tanh import FpgaTanh
+from wrappers.Conv2d import FpgaConv2D
+from wrappers.AvgPool2d import FpgaAvgPool2D
+from wrappers.Linear import FpgaLinear
+from wrappers.Tanh import FpgaTanh
 
 
 class FpgaLeNet5(nn.Module):

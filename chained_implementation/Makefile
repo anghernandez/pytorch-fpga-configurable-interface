@@ -17,11 +17,12 @@ PYTHON_EXTENSION := $(shell python3-config --extension-suffix)
 # DIRECTORIOS DEL PROYECTO
 # ------------------------------------------------------------
 
-HOST_DIR := host
+HOST_DIR := src/cpp
 
 WRAPPERS_DIR := $(HOST_DIR)/wrappers
 
-PYTHON_WRAPPERS_DIR := $(HOST_DIR)/python_wrappers
+PYTHON_DIR := src/python
+PYTHON_WRAPPERS_DIR := $(PYTHON_DIR)/wrappers
 
 BINDINGS_DIR := $(HOST_DIR)/bindings
 
@@ -87,8 +88,10 @@ WRAPPER_HEADERS := \
 
 RUNTIME_SOURCE := $(RUNTIME_DIR)/fpga_runtime.cpp
 
-RUNTIME_HEADER := $(RUNTIME_DIR)/fpga_runtime.hpp
-
+RUNTIME_HEADER := \
+	$(RUNTIME_DIR)/fpga_runtime.hpp \
+	$(RUNTIME_DIR)/pipeline_workers.hpp \
+	$(RUNTIME_DIR)/fpga_kernel_profile.hpp
 
 # ------------------------------------------------------------
 # BINDINGS PYBIND11 PARA EL DAG
@@ -125,7 +128,7 @@ LIBS := -lxrt_coreutil -pthread -luuid
 # ------------------------------------------------------------
 
 PROJECT_PYTHONPATH := \
-$(CURDIR):$(CURDIR)/$(HOST_DIR):$(CURDIR)/$(BINDINGS_DIR):$(CURDIR)/$(PYTHON_WRAPPERS_DIR)
+$(CURDIR):$(CURDIR)/$(PYTHON_DIR)
 
 export PYTHONPATH := $(PROJECT_PYTHONPATH):$(PYTHONPATH)
 
@@ -181,7 +184,7 @@ rebuild: clean all
 # ------------------------------------------------------------
 
 test-dag: $(TARGET)
-	$(PYTHON) -u $(BINDINGS_DIR)/test_pybind_dag.py
+	$(PYTHON) -u $(TESTS_DIR)/integration/test_pybind_dag.py
 
 
 # ------------------------------------------------------------
@@ -189,7 +192,7 @@ test-dag: $(TARGET)
 # ------------------------------------------------------------
 
 test-wrappers: $(TARGET)
-	$(PYTHON) -u $(TESTS_DIR)/test_wrappers_dag.py
+	$(PYTHON) -u $(TESTS_DIR)/integration/test_wrappers_dag.py
 
 
 
@@ -199,7 +202,7 @@ test-wrappers: $(TARGET)
 # ------------------------------------------------------------
 
 test-reshape:
-	$(PYTHON) -u $(TESTS_DIR)/test_reshape_dag.py
+	$(PYTHON) -u $(TESTS_DIR)/unit/test_reshape_dag.py
 
 
 # ------------------------------------------------------------
@@ -207,7 +210,7 @@ test-reshape:
 # ------------------------------------------------------------
 
 test-lenet5: $(TARGET)
-	$(PYTHON) -u $(TESTS_DIR)/test_lenet5_fpga.py \
+	$(PYTHON) -u $(TESTS_DIR)/integration/test_lenet5_fpga.py \
 		--limit $(if $(LIMIT),$(LIMIT),10000)
 
 
@@ -220,22 +223,22 @@ test-mobilenetv2: $(TARGET)
 		echo "Uso: make test-mobilenetv2 IMAGE=test_images/test_1.jpeg"; \
 		exit 1; \
 	fi
-	$(PYTHON) -u $(TESTS_DIR)/test_mobilenetv2_fpga.py "$(IMAGE)"
+	$(PYTHON) -u $(TESTS_DIR)/integration/test_mobilenetv2_fpga.py "$(IMAGE)"
 
 
 # ------------------------------------------------------------
 # PRUEBA DE PIPELINE: RELU6 -> TANH CON DOS BATCHES
 # ------------------------------------------------------------
 
-PIPELINE_TEST := $(TESTS_DIR)/test_pipeline_kernels
+PIPELINE_TEST := $(TESTS_DIR)/integration/test_pipeline_kernels
 
 .PHONY: test-pipeline
 
-$(PIPELINE_TEST): $(TESTS_DIR)/test_pipeline_kernels.cpp \
+$(PIPELINE_TEST): $(TESTS_DIR)/integration/test_pipeline_kernels.cpp \
                   $(WRAPPER_SOURCES) $(RUNTIME_SOURCE) $(HEADERS)
 	$(CXX) -O2 -std=c++17 \
 		$(INCLUDES) \
-		$(TESTS_DIR)/test_pipeline_kernels.cpp \
+		$(TESTS_DIR)/integration/test_pipeline_kernels.cpp \
 		$(WRAPPER_SOURCES) \
 		$(RUNTIME_SOURCE) \
 		-o $@ \
@@ -243,3 +246,64 @@ $(PIPELINE_TEST): $(TESTS_DIR)/test_pipeline_kernels.cpp \
 
 test-pipeline: $(PIPELINE_TEST)
 	./$(PIPELINE_TEST)
+
+
+
+# ------------------------------------------------------------
+# CONFIGURACIÓN DE BENCHMARKS
+# ------------------------------------------------------------
+
+BENCHMARK_DIR := benchmarks
+
+IMAGES ?= 128
+BATCH ?= 1
+MODE ?= sequential
+REPEATS ?= 5
+WARMUP ?= 1
+REST ?= 5
+THREADS ?= 4
+INFLIGHT ?= 4
+MONITOR ?= 0
+PROFILE_XRT ?= 0
+
+BENCHMARK_ARGS := \
+	--images $(IMAGES) \
+	--batch-size $(BATCH) \
+	--mode $(MODE) \
+	--repeats $(REPEATS) \
+	--warmup $(WARMUP) \
+	--rest $(REST) \
+	--threads $(THREADS) \
+	--inflight-batches $(INFLIGHT) \
+	$(if $(filter 1,$(MONITOR)),--monitor) \
+	$(if $(filter 1,$(PROFILE_XRT)),--profile-xrt)
+
+
+# ------------------------------------------------------------
+# BENCHMARKS DE RENDIMIENTO
+# ------------------------------------------------------------
+
+.PHONY: benchmark-lenet5 benchmark-mobilenetv2
+
+benchmark-lenet5: $(TARGET)
+	$(PYTHON) -u $(BENCHMARK_DIR)/benchmark_lenet5.py \
+		$(BENCHMARK_ARGS)
+
+benchmark-mobilenetv2: $(TARGET)
+	$(PYTHON) -u $(BENCHMARK_DIR)/benchmark_mobilenetv2.py \
+		$(BENCHMARK_ARGS)
+
+# Direct C++ chaining test
+CHAIN_TEST := $(TESTS_DIR)/integration/test_chain
+
+.PHONY: test-chain
+
+$(CHAIN_TEST): $(TESTS_DIR)/integration/test_chain.cpp \
+               $(WRAPPER_SOURCES) $(RUNTIME_SOURCE) $(HEADERS)
+	$(CXX) -O2 -std=c++17 $(INCLUDES) \
+		$(TESTS_DIR)/integration/test_chain.cpp \
+		$(WRAPPER_SOURCES) $(RUNTIME_SOURCE) \
+		-o $@ $(LIBS)
+
+test-chain: $(CHAIN_TEST)
+	./$(CHAIN_TEST)

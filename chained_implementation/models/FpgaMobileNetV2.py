@@ -1,14 +1,14 @@
 import torch
 from torch import nn
 
-from python_wrappers.Conv2d import FpgaConv2D
-from python_wrappers.PointwiseConv2d import FpgaPointwiseConv2d
-from python_wrappers.DepthwiseConv2d import FpgaDepthwiseConv2d
-from python_wrappers.BatchNorm2d import FpgaBatchNorm2d
-from python_wrappers.ReLU6 import FpgaReLU6
-from python_wrappers.LayerAdd import FpgaLayerAdd
-from python_wrappers.AvgPool2d import FpgaAvgPool2D
-from python_wrappers.Linear import FpgaLinear
+from wrappers.Conv2d import FpgaConv2D
+from wrappers.PointwiseConv2d import FpgaPointwiseConv2d
+from wrappers.DepthwiseConv2d import FpgaDepthwiseConv2d
+from wrappers.BatchNorm2d import FpgaBatchNorm2d
+from wrappers.ReLU6 import FpgaReLU6
+from wrappers.LayerAdd import FpgaLayerAdd
+from wrappers.AvgPool2d import FpgaAvgPool2D
+from wrappers.Linear import FpgaLinear
 
 # ------------------------------------------------------------
 # Conv2D + BatchNorm2D + ReLU
