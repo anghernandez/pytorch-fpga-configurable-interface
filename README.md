@@ -527,29 +527,7 @@ performance comparison.
 Each reference implementation provides its own
 documentation and execution environment.
 
-## 11. Validation Status
-
-The reorganized software implementation has been
-compiled and functionally validated on AMD Kria KV260.
-
-| Component | Status |
-|---|---|
-| Python extension build | Passed |
-| Symbolic reshape | Passed |
-| DAG execution | Passed |
-| Python wrapper integration | Passed |
-| LeNet-5 sequential execution | Passed |
-| LeNet-5 pipeline execution | Passed |
-| MobileNetV2 sequential execution | Passed |
-| MobileNetV2 pipeline execution | Passed |
-| XRT resource release | Passed |
-| Pipeline visualization | Passed |
-| Complete hardware rebuild | Pending |
-
-Software validation corresponds to reduced functional
-tests rather than a complete performance evaluation.
-
-## 12. License
+## 11. License
 
 The source code license is pending definition.
 
