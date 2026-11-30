@@ -20,6 +20,16 @@ struct Record {
     TimePoint wait_end;
     TimePoint from_device_end;
     TimePoint copy_end;
+
+
+    // Nuevas mediciones de copias en memoria del host.
+    double copy_input_ms = 0.0;
+    double copy_weights_ms = 0.0;
+    double copy_bias_ms = 0.0;
+    double copy_running_mean_ms = 0.0;
+    double copy_running_var_ms = 0.0;
+    double copy_input2_ms = 0.0;   
+
 };
 
 struct State {
@@ -73,8 +83,15 @@ inline void append(
     TimePoint launch_end,
     TimePoint wait_end,
     TimePoint from_device_end,
-    TimePoint copy_end
+    TimePoint copy_end,
+    double copy_input_ms = 0.0,
+    double copy_weights_ms = 0.0,
+    double copy_bias_ms = 0.0,
+    double copy_running_mean_ms = 0.0,
+    double copy_running_var_ms = 0.0,
+    double copy_input2_ms = 0.0
 )
+
 {
     auto& s = state();
 
@@ -98,7 +115,14 @@ inline void append(
         launch_end,
         wait_end,
         from_device_end,
-        copy_end
+        copy_end,
+        copy_input_ms,
+        copy_weights_ms,
+        copy_bias_ms,
+        copy_running_mean_ms,
+        copy_running_var_ms,
+        copy_input2_ms
+        
     });
 }
 

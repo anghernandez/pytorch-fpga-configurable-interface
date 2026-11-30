@@ -1096,6 +1096,25 @@ PYBIND11_MODULE(fpga_kernels, module)
                         record.copy_end
                     );
 
+                // Copias de datos en memoria del host
+                layer["copy_input_ms"] =
+                    record.copy_input_ms;
+
+                layer["copy_weights_ms"] =
+                    record.copy_weights_ms;
+
+                layer["copy_bias_ms"] =
+                    record.copy_bias_ms;
+
+                layer["copy_running_mean_ms"] =
+                    record.copy_running_mean_ms;
+
+                layer["copy_running_var_ms"] =
+                    record.copy_running_var_ms;
+
+                layer["copy_input2_ms"] =
+                    record.copy_input2_ms;
+
                 layer["latencia_capa_ms"] =
                     fpga_profile::milliseconds(
                         record.to_device_start,

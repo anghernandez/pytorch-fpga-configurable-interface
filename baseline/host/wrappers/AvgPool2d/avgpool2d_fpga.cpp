@@ -1,13 +1,8 @@
-/* Wrapper/ Host: corre en la CPU de la Kria
- * actua como puente entre el código de alto nivel Pytorch y código C++ de host
- * 
- * Este código prepara los datos, configura la ejecución y solicita a XRT 
- * que ejecute el kernel que está implementado en la FPGA.
+/* Wrapper/Host: corre en la CPU de la Kria.
+ * Actúa como puente entre PyTorch y el kernel FPGA.
  */
 
 #include "avgpool2d_fpga.hpp"
-
-// Permite el runtime común de la FPGA, que maneja la carga del bitstream y la inicialización del dispositivo.
 #include "fpga_runtime.hpp"
 
 #include <algorithm>
@@ -15,22 +10,17 @@
 #include <stdexcept>
 #include <string>
 
-
-/* xrt::device -> representa el dispositivo FPGA. 
- * xrt::kernel -> representa el kernel que queremos ejecutar. 
- * xrt::bo -> representa buffers de memoria administrados por XRT.
- */
 #include <xrt/xrt/xrt_bo.h>
 #include <xrt/xrt/xrt_device.h>
 #include <xrt/xrt/xrt_kernel.h>
 
-//Medir con instrumentación
+// Instrumentación
 #include <chrono>
 #include <iostream>
 #include "fpga_profile.hpp"
 
-//esta función permite ejecutar AvgPool2d usando la FPGA
-void avgpool2d_fpga_forward( 
+
+void avgpool2d_fpga_forward(
     const float* input,
     float* output,
     int batch_size,
@@ -50,7 +40,10 @@ void avgpool2d_fpga_forward(
     int divisor_override
 )
 {
-    //validaciones, antes de comunicarse con la FPGA se verfica que los datos y parametros tengan sentido.
+    // ----------------------------------------
+    // 1. VALIDACIONES
+    // ----------------------------------------
+
     if (input == nullptr) {
         throw std::invalid_argument(
             "input no puede ser nullptr"
@@ -92,7 +85,6 @@ void avgpool2d_fpga_forward(
         );
     }
 
-    // El stride determina cuánto se desplaza la ventana de pooling.
     if (
         stride_height <= 0 ||
         stride_width <= 0
@@ -102,9 +94,6 @@ void avgpool2d_fpga_forward(
         );
     }
 
-
-    // El padding representa elementos agregados alrededor de la entrada.
-    // No tiene sentido utilizar un padding negativo
     if (
         padding_height < 0 ||
         padding_width < 0
@@ -114,7 +103,6 @@ void avgpool2d_fpga_forward(
         );
     }
 
-    // Si se utiliza un divisor debe ser positivo
     if (
         use_divisor_override &&
         divisor_override <= 0
@@ -124,7 +112,10 @@ void avgpool2d_fpga_forward(
         );
     }
 
-    // Validaciones de salida, se verifica que output_height y output_width sean consistentes con los parámetros de entrada, kernel, stride y padding.
+    // ----------------------------------------
+    // 2. VALIDACIÓN DE DIMENSIONES DE SALIDA
+    // ----------------------------------------
+
     const int expected_output_height =
         (
             input_height
@@ -141,7 +132,6 @@ void avgpool2d_fpga_forward(
         ) / stride_width
         + 1;
 
-    // Comparamos las dimensiones recibidas con las que deberían producirse
     if (
         output_height != expected_output_height ||
         output_width != expected_output_width
@@ -152,17 +142,10 @@ void avgpool2d_fpga_forward(
         );
     }
 
-    /* Calculo de la cantidad de datos
-       Calculamos cuántos elementos float contiene la entrada y cuántos
-       elementos tendrá la salida.
-     
-       El orden de las dimensiones es:
+    // ----------------------------------------
+    // 3. CÁLCULO DE TAMAÑOS
+    // ----------------------------------------
 
-       batch × channels × height × width
-    
-       Estos tamaños son necesarios posteriormente para reservar los buffers
-       de memoria administrados por XRT.
-    */
     const std::size_t input_size =
         static_cast<std::size_t>(batch_size)
         * static_cast<std::size_t>(input_channels)
@@ -175,88 +158,102 @@ void avgpool2d_fpga_forward(
         * static_cast<std::size_t>(output_height)
         * static_cast<std::size_t>(output_width);
 
-
-    // Se convierte la cantidad de elementos a bytes, XRT necesita conocer cuánto espacio de memoria debe reservar
     const std::size_t input_bytes =
         input_size * sizeof(float);
 
     const std::size_t output_bytes =
         output_size * sizeof(float);
 
-    /*
-    const std::string binary_file =
-        "/lib/firmware/xilinx/avgpool2d/avgpool2d.xclbin";
 
-    xrt::device device(0);
+    // ----------------------------------------
+    // 4. INICIO DE PREPARACIÓN
+    // ----------------------------------------
 
-    auto uuid = device.load_xclbin(
-        binary_file
-    );
+    const auto t_prepare_start =
+        fpga_profile::Clock::now();
 
-    xrt::kernel kernel(
-        device,
-        uuid,
-        "avg_pool2d_forward"
-    );
-    */
-
-
-    
-    
-
-    
-    /* Implementación con runtime
-     * Se usa el runtime que ya carga el XLCBIN y crea el dispositivo
-     */   
     auto& runtime = FpgaRuntime::instance();
 
     xrt::device& device = runtime.device();
 
-    // Aquí conectamos el código del host con el kernel implementado en FPGA.
     xrt::kernel kernel(
         device,
         runtime.uuid(),
         "avg_pool2d_forward"
     );
 
-    // Esto crea los buffers 
+
+    // ----------------------------------------
+    // 5. ASIGNACIÓN DE BUFFERS XRT
+    // ----------------------------------------
+
     xrt::bo input_bo(
         device,
         input_bytes,
-        kernel.group_id(0)     // kernel.group_id(0) indica el grupo de memoria asociado al primer argumento del kernel.
+        kernel.group_id(0)
     );
 
-    // Buffer donde el kernel FPGA escribirá el resultado.
-    // kernel.group_id(1) corresponde al segundo argumento del kernel.
     xrt::bo output_bo(
         device,
         output_bytes,
         kernel.group_id(1)
     );
-    
-    // map () permite obtener desde el host un puntero para acceder al contenido de los buffers.
+
+
+    // ----------------------------------------
+    // 6. MAPEO DE BUFFERS
+    // ----------------------------------------
+
     float* input_map =
         input_bo.map<float*>();
 
     float* output_map =
         output_bo.map<float*>();
 
-    //copia los datos que orginalmente estaban en "input" hacia el buffer administrado por XRT.
+
+    // ----------------------------------------
+    // 7. COPIA DE ENTRADA CPU -> BUFFER XRT
+    // NUEVA MEDICIÓN
+    // ----------------------------------------
+
+    const auto t_copy_input_start =
+        fpga_profile::Clock::now();
+
     std::copy_n(
         input,
         input_size,
         input_map
     );
 
+    const auto t_copy_input_end =
+        fpga_profile::Clock::now();
 
-    /*
-    // sincronización del host -> device
-    // se le indica a XRT que el contenido del buffer debe estar disponible para la FPGA.
+    const double copy_input_ms =
+        fpga_profile::milliseconds(
+            t_copy_input_start,
+            t_copy_input_end
+        );
+
+
+    // ----------------------------------------
+    // 8. SINCRONIZACIÓN CPU -> FPGA (H2D)
+    // ----------------------------------------
+
+    const auto t_to_device_start =
+        fpga_profile::Clock::now();
+
     input_bo.sync(
         XCL_BO_SYNC_BO_TO_DEVICE
     );
 
-    // lanzamiento del kernel FPGA, se le pasan los argumentos que necesita para ejecutar la operación de AvgPool2d.
+    const auto t_to_device_end =
+        fpga_profile::Clock::now();
+
+
+    // ----------------------------------------
+    // 9. LANZAMIENTO DEL KERNEL
+    // ----------------------------------------
+
     auto run = kernel(
         input_bo,
         output_bo,
@@ -277,72 +274,61 @@ void avgpool2d_fpga_forward(
         divisor_override
     );
 
-    run.wait(); // se espera hasta que la ejecución del kernel haya terminado
-
-    // ahora se sincroniza device -> host, se traen los datos producidos por el kernel
-    output_bo.sync(
-        XCL_BO_SYNC_BO_FROM_DEVICE
-    );
-
-    // para finalizar se copia el resultado desde el buffer administrado por XRT hacia el puntero 
-    // "output" que recibio originalmente esta función a partir de aquí el resultado vuelve a estar 
-    // disponible para el código que llamó a avgpool2d_fpga_forward.
-    std::copy_n(
-        output_map,
-        output_size,
-        output
-    );
-}
-
-*/
+    const auto t_launch_end =
+        fpga_profile::Clock::now();
 
 
+    // ----------------------------------------
+    // 10. ESPERA DE FINALIZACIÓN DEL KERNEL
+    // ----------------------------------------
 
-    input_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
-
-
-    
-    auto run = kernel(
-        input_bo,
-        output_bo,
-        batch_size,
-        input_channels,
-        input_height,
-        input_width,
-        output_height,
-        output_width,
-        kernel_height,
-        kernel_width,
-        stride_height,
-        stride_width,
-        padding_height,
-        padding_width,
-        count_include_pad,
-        use_divisor_override,
-        divisor_override
-    );
-
-
-    
     run.wait();
 
-    
+    const auto t_wait_end =
+        fpga_profile::Clock::now();
 
-    
+
+    // ----------------------------------------
+    // 11. SINCRONIZACIÓN FPGA -> CPU (D2H)
+    // ----------------------------------------
+
     output_bo.sync(
         XCL_BO_SYNC_BO_FROM_DEVICE
     );
 
+    const auto t_from_device_end =
+        fpga_profile::Clock::now();
 
-    
+
+    // ----------------------------------------
+    // 12. COPIA DE SALIDA BUFFER XRT -> CPU
+    // ----------------------------------------
+
     std::copy_n(
         output_map,
         output_size,
         output
     );
 
+    const auto t_copy_end =
+        fpga_profile::Clock::now();
 
-    
+
+    // ----------------------------------------
+    // 13. REGISTRO DE MEDICIONES
+    // ----------------------------------------
+
+    fpga_profile::append(
+        "AvgPool2D",
+        t_prepare_start,
+        t_to_device_start,
+        t_to_device_end,
+        t_launch_end,
+        t_wait_end,
+        t_from_device_end,
+        t_copy_end,
+        copy_input_ms,
+        0.0,    // No utiliza pesos
+        0.0     // No utiliza sesgos
+    );
 }

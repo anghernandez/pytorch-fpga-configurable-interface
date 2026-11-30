@@ -160,6 +160,12 @@ def main():
         help="Activar monitoreo de potencia, CPU y memoria."
     )
 
+    parser.add_argument(
+        "--profile-xrt",
+        action="store_true",
+        help="Activar el perfilado de las operaciones FPGA mediante XRT."
+    )
+
     args = parser.parse_args()
 
     if min(
@@ -214,8 +220,15 @@ def main():
     timestamp = datetime.now(timezone.utc).strftime(
         "%Y%m%dT%H%M%S_%fZ"
     )
-    mode = "monitored" if args.monitor else "timing"
-
+    if args.profile_xrt and args.monitor:
+        mode = "xrt_profile_monitored"
+    elif args.profile_xrt:
+        mode = "xrt_profile"
+    elif args.monitor:
+        mode = "monitored"
+    else:
+        mode = "timing"
+        
     output_dir = (
         root / "results" / "lenet5_fpga_baseline"
         / f"{timestamp}_b{args.batch_size}_{mode}"
@@ -226,7 +239,7 @@ def main():
         "model": "LeNet5",
         "implementation": args.implementation,
         "fpga_module": fpga_kernels.__file__,
-        "custom_profile_recording": False,
+        "custom_profile_recording": args.profile_xrt,
         "mode": mode,
         "torch_version": str(torch.__version__),
         "batch_size": args.batch_size,
@@ -286,6 +299,7 @@ def main():
             # Fuera de la medición.
             time.sleep(args.rest)
             outputs = [None] * len(batches)
+            batch_profiles = []
 
             resources = {}
             monitor = None
@@ -298,12 +312,119 @@ def main():
                 start = time.perf_counter()
 
                 for index, batch in enumerate(batches):
+                    if args.profile_xrt:
+                        fpga_kernels.profile_begin(16)
+
                     outputs[index] = model(batch)
 
+                    if args.profile_xrt:
+                        profile = fpga_kernels.profile_end()
+                        if profile["operation_count"] != 11:
+                            raise RuntimeError(
+                                f"Se esperaban 11 operaciones, "
+                                f"pero se registraron {profile['operation_count']}"
+                            )
+
+                        if (
+                            profile["latencia_red_ms"] is None
+                            or profile["latencia_red_ms"] <= 0
+                        ):
+                            raise RuntimeError(
+                                "La latencia XRT de la red no es válida."
+                            )
+                        batch_profiles.append(profile)
+
                 elapsed = time.perf_counter() - start
+                    
+
             finally:
                 if monitor is not None:
                     resources = monitor.stop()
+
+
+            if args.profile_xrt:
+                save_csv(
+                    output_dir / f"xrt_batches_rep{repetition}.csv",
+                    [
+                        "repetition",
+                        "batch_index",
+                        "batch_size",
+                        "operation_count",
+                        "latencia_red_ms",
+                        "throughput_xrt_images_s"
+                    ],
+                    [
+                        [
+                            repetition,
+                            index,
+                            batches[index].shape[0],
+                            profile["operation_count"],
+                            profile["latencia_red_ms"],
+                            batches[index].shape[0] * 1000
+                            / profile["latencia_red_ms"]
+                        ]
+                        for index, profile in enumerate(batch_profiles)
+                    ]
+                    )
+
+                save_csv(
+                    output_dir / f"xrt_layers_rep{repetition}.csv",
+
+                    [
+                        "repetition",
+                        "batch_index",
+                        "layer_index",
+                        "operation",
+                        "preparacion_ms",
+                        "sync_hacia_fpga_ms",
+                        "lanzamiento_ms",
+                        "espera_ms",
+                        "lanzamiento_y_espera_ms",
+                        "sync_hacia_cpu_ms",
+                        "copia_salida_ms",
+
+                        # Nuevas mediciones de copias
+                        "copy_input_ms",
+                        "copy_input2_ms",
+                        "copy_weights_ms",
+                        "copy_bias_ms",
+                        "copy_running_mean_ms",
+                        "copy_running_var_ms",
+
+                        "latencia_capa_ms",
+                        "total_region_host_ms"
+                    ],
+
+                    [
+                        [
+                            repetition,
+                            batch_index,
+                            layer_index,
+                            layer["operation"],
+                            layer["preparacion_ms"],
+                            layer["sync_hacia_fpga_ms"],
+                            layer["lanzamiento_ms"],
+                            layer["espera_ms"],
+                            layer["lanzamiento_y_espera_ms"],
+                            layer["sync_hacia_cpu_ms"],
+                            layer["copia_salida_ms"],
+
+                            # Nuevas mediciones de copias
+                            layer["copy_input_ms"],
+                            layer["copy_input2_ms"],
+                            layer["copy_weights_ms"],
+                            layer["copy_bias_ms"],
+                            layer["copy_running_mean_ms"],
+                            layer["copy_running_var_ms"],
+
+                            layer["latencia_capa_ms"],
+                            layer["total_region_host_ms"]
+                        ]
+                        for batch_index, profile in enumerate(batch_profiles)
+                        for layer_index, layer in enumerate(profile["layers"])
+                    ]
+                )
+                
 
             # Evaluación y escritura fuera del intervalo cronometrado.
             predictions = torch.cat(outputs).argmax(dim=1)

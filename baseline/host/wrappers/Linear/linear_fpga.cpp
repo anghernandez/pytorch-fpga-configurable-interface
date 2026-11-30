@@ -11,8 +11,7 @@
 #include <xrt/xrt/xrt_device.h>
 #include <xrt/xrt/xrt_kernel.h>
 
-
-//anadido por mediciones
+// Añadido por mediciones
 #include <chrono>
 #include <iostream>
 #include "fpga_profile.hpp"
@@ -77,7 +76,6 @@ void linear_fpga_forward(
         static_cast<std::size_t>(batch_size)
         * static_cast<std::size_t>(out_features);
 
-
     const std::size_t input_bytes =
         input_size * sizeof(float);
 
@@ -91,26 +89,13 @@ void linear_fpga_forward(
         output_size * sizeof(float);
 
 
-    /* Implementación anterior sin runtime    
-    const std::string binary_file =
-        "/lib/firmware/xilinx/linear/linear.xclbin";
+    // ----------------------------------------
+    // 1. INICIO DE PREPARACIÓN
+    // ----------------------------------------
 
-    xrt::device device(0);
+    const auto t_prepare_start =
+        fpga_profile::Clock::now();
 
-    auto uuid = device.load_xclbin(
-        binary_file
-    );
-
-    xrt::kernel kernel(
-        device,
-        uuid,
-        "linear_forward"
-    );
-    */
-
-
-
-    // Implementación con runtime
     auto& runtime = FpgaRuntime::instance();
 
     xrt::device& device = runtime.device();
@@ -122,6 +107,9 @@ void linear_fpga_forward(
     );
 
 
+    // ----------------------------------------
+    // 2. ASIGNACIÓN DE BUFFERS XRT
+    // ----------------------------------------
 
     xrt::bo input_bo(
         device,
@@ -147,6 +135,11 @@ void linear_fpga_forward(
         kernel.group_id(3)
     );
 
+
+    // ----------------------------------------
+    // 3. MAPEO DE BUFFERS
+    // ----------------------------------------
+
     float* input_map =
         input_bo.map<float*>();
 
@@ -159,11 +152,38 @@ void linear_fpga_forward(
     float* output_map =
         output_bo.map<float*>();
 
+
+    // ----------------------------------------
+    // 4. COPIA DE ENTRADA CPU -> BUFFER XRT
+    // NUEVA MEDICIÓN
+    // ----------------------------------------
+
+    const auto t_copy_input_start =
+        fpga_profile::Clock::now();
+
     std::copy_n(
         input,
         input_size,
         input_map
     );
+
+    const auto t_copy_input_end =
+        fpga_profile::Clock::now();
+
+    const double copy_input_ms =
+        fpga_profile::milliseconds(
+            t_copy_input_start,
+            t_copy_input_end
+        );
+
+
+    // ----------------------------------------
+    // 5. COPIA DE PESOS CPU -> BUFFER XRT
+    // NUEVA MEDICIÓN
+    // ----------------------------------------
+
+    const auto t_copy_weights_start =
+        fpga_profile::Clock::now();
 
     std::copy_n(
         weight,
@@ -171,13 +191,46 @@ void linear_fpga_forward(
         weight_map
     );
 
+    const auto t_copy_weights_end =
+        fpga_profile::Clock::now();
+
+    const double copy_weights_ms =
+        fpga_profile::milliseconds(
+            t_copy_weights_start,
+            t_copy_weights_end
+        );
+
+
+    // ----------------------------------------
+    // 6. COPIA DE SESGOS CPU -> BUFFER XRT
+    // NUEVA MEDICIÓN
+    // ----------------------------------------
+
+    double copy_bias_ms = 0.0;
+
     if (use_bias) {
+
+        const auto t_copy_bias_start =
+            fpga_profile::Clock::now();
+
         std::copy_n(
             bias,
             bias_size,
             bias_map
         );
+
+        const auto t_copy_bias_end =
+            fpga_profile::Clock::now();
+
+        copy_bias_ms =
+            fpga_profile::milliseconds(
+                t_copy_bias_start,
+                t_copy_bias_end
+            );
+
     } else {
+
+        // Se conserva la inicialización original.
         std::fill_n(
             bias_map,
             bias_size,
@@ -185,45 +238,13 @@ void linear_fpga_forward(
         );
     }
 
-    /*
-    input_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
 
-    weight_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
+    // ----------------------------------------
+    // 7. SINCRONIZACIÓN CPU -> FPGA (H2D)
+    // ----------------------------------------
 
-    bias_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
-
-    auto run = kernel(
-        input_bo,
-        weight_bo,
-        bias_bo,
-        output_bo,
-        batch_size,
-        in_features,
-        out_features,
-        use_bias
-    );
-
-    run.wait();
-
-    output_bo.sync(
-        XCL_BO_SYNC_BO_FROM_DEVICE
-    );
-
-    std::copy_n(
-        output_map,
-        output_size,
-        output
-    );
-}
-
-*/
-
+    const auto t_to_device_start =
+        fpga_profile::Clock::now();
 
     input_bo.sync(
         XCL_BO_SYNC_BO_TO_DEVICE
@@ -237,6 +258,13 @@ void linear_fpga_forward(
         XCL_BO_SYNC_BO_TO_DEVICE
     );
 
+    const auto t_to_device_end =
+        fpga_profile::Clock::now();
+
+
+    // ----------------------------------------
+    // 8. LANZAMIENTO DEL KERNEL
+    // ----------------------------------------
 
     auto run = kernel(
         input_bo,
@@ -249,22 +277,61 @@ void linear_fpga_forward(
         use_bias
     );
 
+    const auto t_launch_end =
+        fpga_profile::Clock::now();
+
+
+    // ----------------------------------------
+    // 9. ESPERA DE FINALIZACIÓN
+    // ----------------------------------------
 
     run.wait();
 
+    const auto t_wait_end =
+        fpga_profile::Clock::now();
+
+
+    // ----------------------------------------
+    // 10. SINCRONIZACIÓN FPGA -> CPU (D2H)
+    // ----------------------------------------
 
     output_bo.sync(
         XCL_BO_SYNC_BO_FROM_DEVICE
     );
 
+    const auto t_from_device_end =
+        fpga_profile::Clock::now();
 
-    
+
+    // ----------------------------------------
+    // 11. COPIA DE SALIDA BUFFER XRT -> CPU
+    // ----------------------------------------
+
     std::copy_n(
         output_map,
         output_size,
         output
     );
 
+    const auto t_copy_end =
+        fpga_profile::Clock::now();
 
 
+    // ----------------------------------------
+    // 12. REGISTRO DE MEDICIONES
+    // ----------------------------------------
+
+    fpga_profile::append(
+        "Linear",
+        t_prepare_start,
+        t_to_device_start,
+        t_to_device_end,
+        t_launch_end,
+        t_wait_end,
+        t_from_device_end,
+        t_copy_end,
+        copy_input_ms,
+        copy_weights_ms,
+        copy_bias_ms
+    );
 }

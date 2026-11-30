@@ -1,17 +1,15 @@
 #include "conv2d_fpga.hpp"
-// Permite el runtime
 #include "fpga_runtime.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
-//#include <string>
 
 #include <xrt/xrt/xrt_bo.h>
 #include <xrt/xrt/xrt_device.h>
 #include <xrt/xrt/xrt_kernel.h>
 
-//Añadido para tomar mediciones
+// Instrumentación
 #include <chrono>
 #include <iostream>
 #include "fpga_profile.hpp"
@@ -73,8 +71,6 @@ void conv2d_fpga_forward(
             "Las dimensiones deben ser mayores que cero"
         );
     }
-
-    
 
     if (
         kernel_height <= 0 ||
@@ -159,27 +155,12 @@ void conv2d_fpga_forward(
         * static_cast<std::size_t>(output_width);
 
 
-  
+    // --------------------------------------
+    // 1. INICIO DE PREPARACIÓN
+    // --------------------------------------
 
-/* Implementación anterior sin runtime
-    const std::string binary_file =
-        "/lib/firmware/xilinx/conv2d/conv2d.xclbin";
+    const auto t_prepare_start = fpga_profile::Clock::now();
 
-    xrt::device device(0);
-
-    auto uuid =
-        device.load_xclbin(binary_file);
-
-    xrt::kernel kernel(
-        device,
-        uuid,
-        "conv2d_forward"
-    );
-*/
-
-
-
-    // Implementación con runtime
     auto& runtime = FpgaRuntime::instance();
 
     xrt::device& device = runtime.device();
@@ -189,6 +170,11 @@ void conv2d_fpga_forward(
         runtime.uuid(),
         "conv2d_forward"
     );
+
+
+    // --------------------------------------
+    // 2. ASIGNACIÓN DE BUFFERS XRT
+    // --------------------------------------
 
     xrt::bo input_bo(
         device,
@@ -214,6 +200,11 @@ void conv2d_fpga_forward(
         kernel.group_id(3)
     );
 
+
+    // --------------------------------------
+    // 3. MAPEO DE BUFFERS
+    // --------------------------------------
+
     float* input_map =
         input_bo.map<float*>();
 
@@ -225,6 +216,11 @@ void conv2d_fpga_forward(
 
     float* output_map =
         output_bo.map<float*>();
+
+
+    // --------------------------------------
+    // 4. INICIALIZACIÓN DE BUFFERS
+    // --------------------------------------
 
     std::fill_n(
         input_map,
@@ -250,11 +246,36 @@ void conv2d_fpga_forward(
         0.0f
     );
 
+
+    // --------------------------------------
+    // 5. COPIA DE ENTRADA CPU -> BUFFER XRT
+    // --------------------------------------
+
+    const auto t_copy_input_start =
+        fpga_profile::Clock::now();
+
     std::copy_n(
         input,
         input_size,
         input_map
     );
+
+    const auto t_copy_input_end =
+        fpga_profile::Clock::now();
+
+    const double copy_input_ms =
+        fpga_profile::milliseconds(
+            t_copy_input_start,
+            t_copy_input_end
+        );
+
+
+    // --------------------------------------
+    // 6. COPIA DE PESOS CPU -> BUFFER XRT
+    // --------------------------------------
+
+    const auto t_copy_weights_start =
+        fpga_profile::Clock::now();
 
     std::copy_n(
         weight,
@@ -262,67 +283,50 @@ void conv2d_fpga_forward(
         weight_map
     );
 
+    const auto t_copy_weights_end =
+        fpga_profile::Clock::now();
+
+    const double copy_weights_ms =
+        fpga_profile::milliseconds(
+            t_copy_weights_start,
+            t_copy_weights_end
+        );
+
+
+    // --------------------------------------
+    // 7. COPIA DE SESGOS CPU -> BUFFER XRT
+    // --------------------------------------
+
+    double copy_bias_ms = 0.0;
+
     if (use_bias) {
+
+        const auto t_copy_bias_start =
+            fpga_profile::Clock::now();
+
         std::copy_n(
             bias,
             bias_size,
             bias_map
         );
+
+        const auto t_copy_bias_end =
+            fpga_profile::Clock::now();
+
+        copy_bias_ms =
+            fpga_profile::milliseconds(
+                t_copy_bias_start,
+                t_copy_bias_end
+            );
     }
 
- /*   input_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
 
-    weight_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
+    // --------------------------------------
+    // 8. SINCRONIZACIÓN CPU -> FPGA (H2D)
+    // --------------------------------------
 
-    bias_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
-
-    output_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
-
-
-        auto run = kernel(
-        input_bo,
-        weight_bo,
-        bias_bo,
-        output_bo,
-        batch_size,
-        input_channels,
-        input_height,
-        input_width,
-        output_channels,
-        output_height,
-        output_width,
-        kernel_height,
-        kernel_width,
-        stride_height,
-        stride_width,
-        padding_height,
-        padding_width,
-        use_bias
-    );
-
-    run.wait();
-
-    output_bo.sync(
-        XCL_BO_SYNC_BO_FROM_DEVICE
-    );
-
-    std::copy_n(
-        output_map,
-        output_size,
-        output
-    );
-}
-esto es sin mediciones*/
-
-    // Fin de preparación e inicio de sincronizaciones hacia FPGA.
+    const auto t_to_device_start =
+        fpga_profile::Clock::now();
 
     input_bo.sync(
         XCL_BO_SYNC_BO_TO_DEVICE
@@ -340,8 +344,14 @@ esto es sin mediciones*/
         XCL_BO_SYNC_BO_TO_DEVICE
     );
 
+    const auto t_to_device_end =
+        fpga_profile::Clock::now();
 
-    // Lanzamiento del kernel.
+
+    // --------------------------------------
+    // 9. LANZAMIENTO DEL KERNEL
+    // --------------------------------------
+
     auto run = kernel(
         input_bo,
         weight_bo,
@@ -363,24 +373,62 @@ esto es sin mediciones*/
         use_bias
     );
 
+    const auto t_launch_end =
+        fpga_profile::Clock::now();
 
-    // Espera de finalización.
+
+    // --------------------------------------
+    // 10. ESPERA DE FINALIZACIÓN DEL KERNEL
+    // --------------------------------------
+
     run.wait();
 
+    const auto t_wait_end =
+        fpga_profile::Clock::now();
 
-    // Sincronización del resultado hacia CPU.
+
+    // --------------------------------------
+    // 11. SINCRONIZACIÓN FPGA -> CPU (D2H)
+    // --------------------------------------
+
     output_bo.sync(
         XCL_BO_SYNC_BO_FROM_DEVICE
     );
 
+    const auto t_from_device_end =
+        fpga_profile::Clock::now();
 
-    // Copia al arreglo de salida del host.
+
+    // --------------------------------------
+    // 12. COPIA DE SALIDA BUFFER XRT -> CPU
+    // --------------------------------------
+
     std::copy_n(
         output_map,
         output_size,
         output
     );
 
+    const auto t_copy_end =
+        fpga_profile::Clock::now();
 
+
+    // --------------------------------------
+    // 13. REGISTRO DE MEDICIONES
+    // --------------------------------------
+
+    fpga_profile::append(
+        "Conv2D",
+        t_prepare_start,
+        t_to_device_start,
+        t_to_device_end,
+        t_launch_end,
+        t_wait_end,
+        t_from_device_end,
+        t_copy_end,
+        copy_input_ms,
+        copy_weights_ms,
+        copy_bias_ms
+    );
 
 }

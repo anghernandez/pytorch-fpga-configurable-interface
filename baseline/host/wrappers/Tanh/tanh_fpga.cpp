@@ -11,10 +11,11 @@
 #include <xrt/xrt/xrt_device.h>
 #include <xrt/xrt/xrt_kernel.h>
 
-//para medir con instrumentación
+// Para medir con instrumentación
 #include <chrono>
 #include <iostream>
 #include "fpga_profile.hpp"
+
 
 void tanh_fpga_forward(
     const float* input,
@@ -22,10 +23,9 @@ void tanh_fpga_forward(
     int size
 )
 {
-    
     if (size <= 0) {
-    throw std::invalid_argument(
-        "size debe ser mayor que cero"
+        throw std::invalid_argument(
+            "size debe ser mayor que cero"
         );
     }
 
@@ -52,28 +52,13 @@ void tanh_fpga_forward(
         * sizeof(float);
 
 
-    /* Implementación anterior sin runtime
-    const std::string binary_file =
-        "/lib/firmware/xilinx/tanh/tanh.xclbin";
+    // --------------------------------------
+    // 1. INICIO DE PREPARACIÓN
+    // --------------------------------------
 
-    xrt::device device(0);
+    const auto t_prepare_start =
+        fpga_profile::Clock::now();
 
-    auto uuid = device.load_xclbin(
-        binary_file
-    );
-
-    xrt::kernel kernel(
-        device,
-        uuid,
-        "tanh_forward"
-    );
-    */   
-
-    //para medir con instrumentación
-    //using Clock = std::chrono::steady_clock;
-
-    
-    // Implementación con runtime
     auto& runtime = FpgaRuntime::instance();
 
     xrt::device& device = runtime.device();
@@ -85,6 +70,9 @@ void tanh_fpga_forward(
     );
 
 
+    // --------------------------------------
+    // 2. ASIGNACIÓN DE BUFFERS XRT
+    // --------------------------------------
 
     xrt::bo input_bo(
         device,
@@ -98,11 +86,25 @@ void tanh_fpga_forward(
         kernel.group_id(1)
     );
 
+
+    // --------------------------------------
+    // 3. MAPEO DE BUFFERS
+    // --------------------------------------
+
     float* input_map =
         input_bo.map<float*>();
 
     float* output_map =
         output_bo.map<float*>();
+
+
+    // --------------------------------------
+    // 4. COPIA DE ENTRADA CPU -> BUFFER XRT
+    // NUEVA MEDICIÓN
+    // --------------------------------------
+
+    const auto t_copy_input_start =
+        fpga_profile::Clock::now();
 
     std::copy_n(
         input,
@@ -110,11 +112,34 @@ void tanh_fpga_forward(
         input_map
     );
 
+    const auto t_copy_input_end =
+        fpga_profile::Clock::now();
 
-    /*
+    const double copy_input_ms =
+        fpga_profile::milliseconds(
+            t_copy_input_start,
+            t_copy_input_end
+        );
+
+
+    // --------------------------------------
+    // 5. SINCRONIZACIÓN CPU -> FPGA (H2D)
+    // --------------------------------------
+
+    const auto t_to_device_start =
+        fpga_profile::Clock::now();
+
     input_bo.sync(
         XCL_BO_SYNC_BO_TO_DEVICE
     );
+
+    const auto t_to_device_end =
+        fpga_profile::Clock::now();
+
+
+    // --------------------------------------
+    // 6. LANZAMIENTO DEL KERNEL
+    // --------------------------------------
 
     auto run = kernel(
         input_bo,
@@ -122,49 +147,61 @@ void tanh_fpga_forward(
         size
     );
 
+    const auto t_launch_end =
+        fpga_profile::Clock::now();
+
+
+    // --------------------------------------
+    // 7. ESPERA DE FINALIZACIÓN
+    // --------------------------------------
+
     run.wait();
+
+    const auto t_wait_end =
+        fpga_profile::Clock::now();
+
+
+    // --------------------------------------
+    // 8. SINCRONIZACIÓN FPGA -> CPU (D2H)
+    // --------------------------------------
 
     output_bo.sync(
         XCL_BO_SYNC_BO_FROM_DEVICE
     );
+
+    const auto t_from_device_end =
+        fpga_profile::Clock::now();
+
+
+    // --------------------------------------
+    // 9. COPIA DE SALIDA BUFFER XRT -> CPU
+    // --------------------------------------
 
     std::copy_n(
         output_map,
         size,
         output
     );
+
+    const auto t_copy_end =
+        fpga_profile::Clock::now();
+
+
+    // --------------------------------------
+    // 10. REGISTRO DE MEDICIONES
+    // --------------------------------------
+
+    fpga_profile::append(
+        "Tanh",
+        t_prepare_start,
+        t_to_device_start,
+        t_to_device_end,
+        t_launch_end,
+        t_wait_end,
+        t_from_device_end,
+        t_copy_end,
+        copy_input_ms,
+        0.0,    // No utiliza pesos
+        0.0     // No utiliza sesgos
+    );
 }
-    */
-
-
-    input_bo.sync(
-        XCL_BO_SYNC_BO_TO_DEVICE
-    );
-
-
-
-    auto run = kernel(
-        input_bo,
-        output_bo,
-        size
-    );
-
-
-    run.wait();
-
-
-    
-    output_bo.sync(
-        XCL_BO_SYNC_BO_FROM_DEVICE
-    );
-
-
-    
-    std::copy_n(
-        output_map,
-        size,
-        output
-    );
-   
-}
-

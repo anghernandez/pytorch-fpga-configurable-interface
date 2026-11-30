@@ -2,7 +2,6 @@
 #include "fpga_profile.hpp"
 #include "fpga_runtime.hpp"
 
-
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
@@ -19,9 +18,12 @@ void layeradd_fpga_forward(
     float* output,
     int size,
     float alpha
-
 )
 {
+    // -------------------------------------
+    // 1. VALIDACIONES
+    // -------------------------------------
+
     if (input1 == nullptr) {
         throw std::invalid_argument(
             "input1 no puede ser nullptr"
@@ -46,12 +48,10 @@ void layeradd_fpga_forward(
         );
     }
 
-/*    if (xclbin_path.empty()) {
-        throw std::invalid_argument(
-            "xclbin_path no puede estar vacio"
-        );
-    }*/
 
+    // -------------------------------------
+    // 2. CÁLCULO DE TAMAÑOS
+    // -------------------------------------
 
     const std::size_t element_count =
         static_cast<std::size_t>(size);
@@ -60,13 +60,13 @@ void layeradd_fpga_forward(
         element_count * sizeof(float);
 
 
-/*    xrt::device device(0);
+    // -------------------------------------
+    // 3. INICIO DE PREPARACIÓN
+    // -------------------------------------
 
-    auto uuid =
-        device.load_xclbin(xclbin_path);
-*/
+    const auto t_prepare_start =
+        fpga_profile::Clock::now();
 
-/*
     auto& runtime = FpgaRuntime::instance();
 
     xrt::device& device = runtime.device();
@@ -78,6 +78,10 @@ void layeradd_fpga_forward(
         "layer_add_forward"
     );
 
+
+    // -------------------------------------
+    // 4. ASIGNACIÓN DE BUFFERS XRT
+    // -------------------------------------
 
     xrt::bo input1_bo(
         device,
@@ -97,6 +101,10 @@ void layeradd_fpga_forward(
         kernel.group_id(2)
     );
 
+
+    // -------------------------------------
+    // 5. MAPEO DE BUFFERS
+    // -------------------------------------
 
     float* input1_map =
         input1_bo.map<float*>();
@@ -108,11 +116,37 @@ void layeradd_fpga_forward(
         output_bo.map<float*>();
 
 
+    // -------------------------------------
+    // 6. COPIA DE PRIMERA ENTRADA
+    // NUEVA MEDICIÓN
+    // -------------------------------------
+
+    const auto t_copy_input1_start =
+        fpga_profile::Clock::now();
+
     std::copy_n(
         input1,
         element_count,
         input1_map
     );
+
+    const auto t_copy_input1_end =
+        fpga_profile::Clock::now();
+
+    const double copy_input_ms =
+        fpga_profile::milliseconds(
+            t_copy_input1_start,
+            t_copy_input1_end
+        );
+
+
+    // -------------------------------------
+    // 7. COPIA DE SEGUNDA ENTRADA
+    // NUEVA MEDICIÓN
+    // -------------------------------------
+
+    const auto t_copy_input2_start =
+        fpga_profile::Clock::now();
 
     std::copy_n(
         input2,
@@ -120,6 +154,22 @@ void layeradd_fpga_forward(
         input2_map
     );
 
+    const auto t_copy_input2_end =
+        fpga_profile::Clock::now();
+
+    const double copy_input2_ms =
+        fpga_profile::milliseconds(
+            t_copy_input2_start,
+            t_copy_input2_end
+        );
+
+
+    // -------------------------------------
+    // 8. SINCRONIZACIÓN CPU -> FPGA (H2D)
+    // -------------------------------------
+
+    const auto t_to_device_start =
+        fpga_profile::Clock::now();
 
     input1_bo.sync(
         XCL_BO_SYNC_BO_TO_DEVICE
@@ -129,6 +179,13 @@ void layeradd_fpga_forward(
         XCL_BO_SYNC_BO_TO_DEVICE
     );
 
+    const auto t_to_device_end =
+        fpga_profile::Clock::now();
+
+
+    // -------------------------------------
+    // 9. LANZAMIENTO DEL KERNEL
+    // -------------------------------------
 
     auto run = kernel(
         input1_bo,
@@ -138,80 +195,35 @@ void layeradd_fpga_forward(
         alpha
     );
 
+    const auto t_launch_end =
+        fpga_profile::Clock::now();
+
+
+    // -------------------------------------
+    // 10. ESPERA DE FINALIZACIÓN
+    // -------------------------------------
+
     run.wait();
 
+    const auto t_wait_end =
+        fpga_profile::Clock::now();
+
+
+    // -------------------------------------
+    // 11. SINCRONIZACIÓN FPGA -> CPU (D2H)
+    // -------------------------------------
 
     output_bo.sync(
         XCL_BO_SYNC_BO_FROM_DEVICE
     );
 
-
-    std::copy_n(
-        output_map,
-        element_count,
-        output
-    );
-}
-
-*/
+    const auto t_from_device_end =
+        fpga_profile::Clock::now();
 
 
-
-    auto& runtime = FpgaRuntime::instance();
-
-    xrt::device& device = runtime.device();
-    const xrt::uuid& uuid = runtime.uuid();
-
-    xrt::kernel kernel(
-        device,
-        uuid,
-        "layer_add_forward"
-    );
-
-    xrt::bo input1_bo(
-        device,
-        buffer_bytes,
-        kernel.group_id(0)
-    );
-
-    xrt::bo input2_bo(
-        device,
-        buffer_bytes,
-        kernel.group_id(1)
-    );
-
-    xrt::bo output_bo(
-        device,
-        buffer_bytes,
-        kernel.group_id(2)
-    );
-
-    float* input1_map = input1_bo.map<float*>();
-    float* input2_map = input2_bo.map<float*>();
-    float* output_map = output_bo.map<float*>();
-
-    std::copy_n(input1, element_count, input1_map);
-    std::copy_n(input2, element_count, input2_map);
-
-
-    input1_bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
-    input2_bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
-
-
-    auto run = kernel(
-        input1_bo,
-        input2_bo,
-        output_bo,
-        size,
-        alpha
-    );
-
-
-    run.wait();
-
-
-    output_bo.sync(XCL_BO_SYNC_BO_FROM_DEVICE);
-
+    // -------------------------------------
+    // 12. COPIA DE SALIDA
+    // -------------------------------------
 
     std::copy_n(
         output_map,
@@ -219,6 +231,28 @@ void layeradd_fpga_forward(
         output
     );
 
+    const auto t_copy_end =
+        fpga_profile::Clock::now();
 
 
+    // -------------------------------------
+    // 13. REGISTRO DE MEDICIONES
+    // -------------------------------------
+
+    fpga_profile::append(
+        "LayerAdd",
+        t_prepare_start,
+        t_to_device_start,
+        t_to_device_end,
+        t_launch_end,
+        t_wait_end,
+        t_from_device_end,
+        t_copy_end,
+        copy_input_ms,
+        0.0,              // No utiliza pesos
+        0.0,              // No utiliza sesgos
+        0.0,              // No utiliza running_mean
+        0.0,              // No utiliza running_var
+        copy_input2_ms    // Segunda entrada
+    );
 }
