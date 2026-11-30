@@ -1,0 +1,32 @@
+# Virtual environments
+venv/
+.venv/
+venv_torch_cpu/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Compiled files
+*.so
+*.so.*
+*.o
+*.a
+
+# Temporary files
+*.log
+*.tmp
+*.bak
+logs/
+
+# Datasets
+data/
+
+# Experimental results
+results/
+
+# Editors and system
+.vscode/
+.idea/
+.DS_Store

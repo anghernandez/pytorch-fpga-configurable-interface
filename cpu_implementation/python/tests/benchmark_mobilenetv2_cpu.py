@@ -55,7 +55,7 @@ def main():
     parser.add_argument(
         "--data",
         type=Path,
-        default=root.parent / "baseline/test_images/imagenet128",
+        default=root / "test_images/imagenet128",
     )
     parser.add_argument(
         "--weights",
