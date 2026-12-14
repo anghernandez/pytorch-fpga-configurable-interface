@@ -23,21 +23,7 @@ data transfers, and hardware resources.
 
 ## Architecture
 
-```text
-          PyTorch Models
-                |
-          Python Interface
-     FpgaGraph / FpgaTensor / Wrappers
-                |
-          pybind11 Bindings
-                |
-           C++ Runtime
-     DAG / Buffer Pool / Pipeline Workers
-                |
-                XRT
-                |
-          FPGA Accelerators
-```
+![PyTorch–FPGA Architecture](docs/images/pytorch-fpga-architecture-grayscale.svg)
 
 The runtime represents operation dependencies through a Directed
 Acyclic Graph (DAG), manages intermediate device buffers, and
