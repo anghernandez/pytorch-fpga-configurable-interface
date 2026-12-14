@@ -529,7 +529,8 @@ documentation and execution environment.
 
 ## 11. License
 
-The source code license is pending definition.
+The source code is licensed under the Apache License, Version 2.0.
+See the [LICENSE](LICENSE) file for details.
 
 External datasets, model weights, hardware platforms,
 and FPGA binaries remain subject to their respective
